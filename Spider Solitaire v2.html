@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Spider Solitaire</title>
+<meta name="claude:search" content="A playable four-suit Spider Solitaire card game with animated dealing, a timer and a bouncing-card win animation. Drag or tap cards to build runs from King to Ace. Blue card table with ten columns.">
+<link href="https://fonts.googleapis.com/css2?family=Young+Serif&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--table:#1d4e6f;--ink:#f4f8fa;--card:#fffdf8;--black:#18222c;--red:#c22f3d;--back:#7b2d55;--gold:#f2b632}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--table:#10283a;--card:#e9e5dc;--back:#5e2342}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--table);color:var(--ink);font-family:"Young Serif",Georgia,serif;min-height:100vh;padding:10px 6px 40px}
+main{max-width:920px;margin:auto}
+h1{font-size:1.5rem;margin:0 0 8px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+button,select{font:inherit;font-size:.9rem;padding:6px 12px;border-radius:6px;border:1px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+option{color:#000;background:#fff}
+button:focus-visible,select:focus-visible,.card:focus-visible{outline:3px solid var(--gold)}
+#info{min-height:1.5em;margin:0 0 10px;font-size:.9rem}
+#board{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;user-select:none;-webkit-user-select:none}
+.col{position:relative;min-width:0;border:1px dashed #fff5;border-radius:5px;align-self:start}
+.card{position:absolute;left:-1px;right:-1px;border-radius:5px;background:var(--card);color:var(--black);border:1px solid #0005;padding:1px 2px;line-height:1.1;white-space:nowrap;overflow:hidden;letter-spacing:-.04em}
+.card.red{color:var(--red)}
+.card.down{background:repeating-linear-gradient(45deg,var(--back) 0 4px,#0003 4px 8px),var(--back);border-color:#fff7}
+.card.ok{cursor:grab;touch-action:none}
+.card.sel{box-shadow:0 0 0 3px var(--gold);z-index:2}
+.card.drag{z-index:9;box-shadow:0 8px 16px #0007}
+.pip{display:block;text-align:center;font-size:2em;margin-top:.1em}
+#piles{display:flex;gap:16px;align-items:center;margin-bottom:10px}
+#stock{position:relative;width:60px;height:56px;padding:0;border-style:dashed}
+#stock .card{right:auto;top:2px;width:32px;height:48px}
+#stock:disabled{opacity:.4}
+#found{display:flex;flex-wrap:wrap;gap:4px}
+#found span{background:var(--card);color:var(--black);border-radius:4px;padding:8px 4px}
+#found .red{color:var(--red)}
+#win{position:fixed;inset:0;z-index:30;display:grid;place-items:center;background:#0008}
+#win[hidden]{display:none}
+#fx{position:absolute;inset:0;width:100%;height:100%}
+.box{position:relative;background:var(--table);border:3px solid var(--gold);border-radius:12px;padding:16px 28px;text-align:center}
+.box h2{font-size:2.2rem;margin:0;color:var(--gold)}
+@media (prefers-reduced-motion:no-preference){.box{animation:pop .6s cubic-bezier(.2,1.6,.4,1)}}
+@keyframes pop{from{transform:scale(0) rotate(-12deg)}}
+</style>
+</head>
+<body>
+<main>
+<h1>Spider Solitaire</h1>
+<div class="bar">
+<button id="new">New game</button>
+<button id="undo">Undo</button>
+<button id="preview">Preview win</button>
+<span id="time">Time 0:00</span>
+</div>
+<div id="piles"><button id="stock" aria-label="Deal ten cards"></button><div id="found"></div></div>
+<p id="info" aria-live="polite"></p>
+<div id="board"></div>
+</main>
+<div id="win" hidden><canvas id="fx"></canvas><div class="box"><h2>You won!</h2><p id="stats"></p><button id="again">Play again</button> <button id="close">Close</button></div></div>
+<script>
+const $=id=>document.getElementById(id);
+const NAMES=['','A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+const SUITS=['♠','♥','♣','♦'].map(s=>s+'\uFE0E');
+let g,history,sel=null,drag=null,note='',t0=0,end=0,gone=[],winT,raf;
+const D=matchMedia('(prefers-reduced-motion: reduce)').matches?0:1;
+const clock=()=>{const s=t0?((end||Date.now())-t0)/1000|0:0;return (s/60|0)+':'+String(s%60).padStart(2,'0')};
+setInterval(()=>$('time').textContent='Time '+clock(),500);
+const fly=(e,dx,dy,delay,dur)=>e.animate([{transform:`translate(${dx}px,${dy}px)`,zIndex:8},{transform:'none',zIndex:8}],{duration:dur*D,delay:delay*D,easing:'cubic-bezier(.2,.7,.3,1)',fill:'backwards'});
+
+function animate(old){
+  const from=$('stock').getBoundingClientRect(),fresh=[];
+  document.querySelectorAll('#board .card').forEach(e=>{
+    const o=old.get(+e.dataset.id),r=e.getBoundingClientRect();
+    if(!o){fresh.push({e,r,i:+e.dataset.i,a:+e.parentNode.dataset.c});return}
+    const dx=o.r.left-r.left,dy=o.r.top-r.top;
+    if(o.down&&!e.classList.contains('down'))e.animate([{transform:'scaleX(0)'},{transform:'none'}],{duration:300*D,delay:150*D,fill:'backwards'});
+    else if(Math.abs(dx)+Math.abs(dy)>1)fly(e,dx,dy,0,260);
+  });
+  fresh.sort((x,y)=>x.i-y.i||x.a-y.a).forEach((f,n)=>fly(f.e,from.left-f.r.left,from.top-f.r.top,n*(fresh.length>10?30:90),350));
+  const to=$('found').getBoundingClientRect();
+  gone.forEach((id,n)=>{
+    const o=old.get(id);if(!o||!D)return;
+    const e=o.e,r=o.r,font=e.style.fontSize;
+    e.classList.remove('drag','sel');
+    e.style.cssText=`position:fixed;right:auto;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;font-size:${font};z-index:20`;
+    document.body.appendChild(e);
+    e.animate([{transform:'none'},{transform:`translate(${to.left-r.left}px,${to.top-r.top}px) rotate(360deg)`}],{duration:600,delay:n*60,fill:'forwards'}).onfinish=()=>e.remove();
+  });
+  gone=[];
+}
+function hideWin(){$('win').hidden=true;cancelAnimationFrame(raf)}
+function celebrate(preview){
+  hideWin();$('win').hidden=false;
+  $('stats').textContent=preview?'This is a preview of the win animation.':`Time ${clock()}, ${g.moves} moves.`;
+  if(!D)return;
+  const c=$('fx'),x=c.getContext('2d'),cards=[];let n=0;
+  c.width=innerWidth;c.height=innerHeight;
+  const step=()=>{
+    if(n++%9===0&&cards.length<52){const i=cards.length;cards.push({x:Math.random()*(c.width-40),y:30,vx:(Math.random()<.5?-1:1)*(2+Math.random()*3),vy:-Math.random()*5,t:NAMES[13-(i/4|0)]+SUITS[i%4],red:i%2})}
+    for(const k of cards){
+      if(k.x<-50||k.x>c.width)continue;
+      k.vy+=.45;k.x+=k.vx;k.y+=k.vy;
+      if(k.y>c.height-58){k.y=c.height-58;k.vy*=-.82}
+      x.fillStyle='#fffdf8';x.fillRect(k.x,k.y,40,58);x.strokeRect(k.x,k.y,40,58);
+      x.fillStyle=k.red?'#c22f3d':'#18222c';x.font='16px serif';x.fillText(k.t,k.x+4,k.y+18);
+    }
+    raf=requestAnimationFrame(step);
+  };
+  step();
+}
+
+function start(){
+  const deck=[];
+  for(let d=0;d<8;d++)for(let r=1;r<=13;r++)deck.push({id:deck.length,r,s:d%4,up:false});
+  for(let i=deck.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}
+  g={cols:[...Array(10)].map((_,i)=>deck.splice(0,i<4?6:5)),stock:deck,runs:[],moves:0};
+  g.cols.forEach(c=>c[c.length-1].up=true);
+  history=[];sel=null;note='';t0=end=0;gone=[];clearTimeout(winT);hideWin();
+  $('board').innerHTML='';$('time').textContent='Time 0:00';render();
+}
+const canPick=(c,i)=>c.slice(i).every((k,n,a)=>k.up&&(!n||(a[n-1].s===k.s&&a[n-1].r===k.r+1)));
+const canDrop=(c,k)=>!c.length||c[c.length-1].r===k.r+1;
+const save=()=>{history.push(JSON.stringify(g));t0=t0||Date.now()};
+
+function tidy(c){
+  if(c.length>=13){
+    const i=c.length-13;
+    if(c[i].r===13&&canPick(c,i)){const run=c.splice(i);gone.push(...run.map(k=>k.id));g.runs.push(run[0].s);note='Run completed!'}
+  }
+  if(c.length)c[c.length-1].up=true;
+}
+function move(a,i,b){
+  const from=g.cols[a],to=g.cols[b];
+  if(a===b||!canDrop(to,from[i]))return false;
+  save();note='';
+  to.push(...from.splice(i));g.moves++;
+  tidy(from);tidy(to);sel=null;return true;
+}
+function autoMove(a,i){
+  const k=g.cols[a][i];
+  const score=c=>!c.length?1:c[c.length-1].s===k.s?3:2;
+  const best=g.cols.map((c,b)=>({c,b})).filter(o=>o.b!==a&&canDrop(o.c,k)).sort((x,y)=>score(y.c)-score(x.c))[0];
+  if(best)move(a,i,best.b);else{sel=null;note='No move available for that card.'}
+}
+function deal(){
+  if(!g.stock.length)return;
+  if(g.cols.some(c=>!c.length)){note='Fill every empty column before dealing.';return render()}
+  save();note='';sel=null;
+  g.cols.forEach(c=>{const k=g.stock.pop();k.up=true;c.push(k);tidy(c)});
+  g.moves++;render();
+}
+
+function render(){
+  const old=new Map([...document.querySelectorAll('#board .card')].map(e=>[+e.dataset.id,{e,r:e.getBoundingClientRect(),down:e.classList.contains('down')}]));
+  const board=$('board');board.innerHTML='';
+  const cols=g.cols.map((_,a)=>{const d=document.createElement('div');d.className='col';d.dataset.c=a;board.appendChild(d);return d});
+  const w=cols[0].clientWidth+2,h=w*1.45,room=Math.max(innerHeight-260,h*4);
+  g.cols.forEach((c,a)=>{
+    const steps=c.map(k=>k.up?Math.max(h*.3,15):h*.13);
+    const total=steps.slice(0,-1).reduce((x,y)=>x+y,0);
+    const scale=Math.min(1,Math.max(.6,(room-h)/(total||1)));
+    let y=0;
+    c.forEach((k,i)=>{
+      const e=document.createElement('div');
+      e.className='card';e.dataset.i=i;e.dataset.id=k.id;
+      e.style.cssText=`top:${y}px;height:${h}px;font-size:${Math.max(10,w*.3)}px`;
+      if(!k.up)e.classList.add('down');
+      else{
+        if(k.s%2)e.classList.add('red');
+        e.innerHTML=NAMES[k.r]+SUITS[k.s]+`<span class="pip">${SUITS[k.s]}</span>`;
+        if(canPick(c,i)){e.classList.add('ok');e.tabIndex=0}
+        if(sel&&sel.a===a&&i>=sel.i)e.classList.add('sel');
+      }
+      cols[a].appendChild(e);
+      y+=steps[i]*scale;
+    });
+    cols[a].style.height=(c.length?y-steps[c.length-1]*scale+h:h)+'px';
+  });
+  const won=g.runs.length===8;
+  $('info').textContent=`Runs: ${g.runs.length}/8. Moves: ${g.moves}. Deals left: ${g.stock.length/10}. ${note}`;
+  $('undo').disabled=!history.length||won;
+  $('stock').disabled=!g.stock.length;
+  $('stock').innerHTML=[...Array(g.stock.length/10)].map((_,n)=>`<span class="card down" style="left:${3+n*5}px"></span>`).join('');
+  $('found').innerHTML=g.runs.map(s=>`<span class="${s%2?'red':''}">K${SUITS[s]}</span>`).join('');
+  animate(old);
+  if(won&&!end){end=Date.now();winT=setTimeout(celebrate,900)}
+}
+
+function tap(a,i){
+  if(sel){
+    if(sel.a===a&&i!==null&&i>=sel.i){autoMove(sel.a,sel.i);return}
+    if(move(sel.a,sel.i,a))return;
+  }
+  sel=i!==null&&canPick(g.cols[a],i)?{a,i}:null;
+}
+$('board').addEventListener('pointerdown',e=>{
+  const col=e.target.closest('.col');if(!col||e.button>0)return;
+  const card=e.target.closest('.card'),a=+col.dataset.c,i=card?+card.dataset.i:null;
+  drag={a,i,x:e.clientX,y:e.clientY,moved:false,
+    els:card&&card.classList.contains('ok')?[...col.children].slice(i):[]};
+});
+addEventListener('pointermove',e=>{
+  if(!drag||!drag.els.length)return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!drag.moved&&Math.hypot(dx,dy)<7)return;
+  drag.moved=true;
+  drag.els.forEach(el=>{el.classList.add('drag');el.style.transform=`translate(${dx}px,${dy}px)`});
+});
+addEventListener('pointerup',e=>{
+  if(!drag)return;
+  const d=drag;drag=null;
+  if(d.moved){
+    const b=[...$('board').children].findIndex(c=>{const r=c.getBoundingClientRect();return e.clientX>=r.left-2&&e.clientX<=r.right+2});
+    sel=null;
+    if(b>=0)move(d.a,d.i,b);
+  }else if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<7)tap(d.a,d.i);
+  render();
+});
+addEventListener('pointercancel',()=>{drag=null;render()});
+$('board').addEventListener('keydown',e=>{
+  if(e.key!=='Enter'||!e.target.dataset.i)return;
+  tap(+e.target.parentNode.dataset.c,+e.target.dataset.i);render();
+});
+$('new').onclick=$('again').onclick=start;
+$('stock').onclick=deal;
+$('close').onclick=hideWin;
+$('preview').onclick=()=>celebrate(true);
+$('undo').onclick=()=>{if(history.length){g=JSON.parse(history.pop());sel=null;note='';render()}};
+addEventListener('resize',render);
+start();
+</script>
+</body>
+</html>
