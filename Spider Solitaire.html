@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Spider Solitaire</title>
+<meta name="claude:search" content="A playable Spider Solitaire card game with one, two or four suits. Drag or tap cards to build runs from King to Ace, deal from the stock and undo moves. Blue card table with ten columns.">
+<link href="https://fonts.googleapis.com/css2?family=Young+Serif&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--table:#1d4e6f;--ink:#f4f8fa;--card:#fffdf8;--black:#18222c;--red:#c22f3d;--back:#7b2d55;--gold:#f2b632}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--table:#10283a;--card:#e9e5dc;--back:#5e2342}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--table);color:var(--ink);font-family:"Young Serif",Georgia,serif;min-height:100vh;padding:10px 6px 40px}
+main{max-width:920px;margin:auto}
+h1{font-size:1.5rem;margin:0 0 8px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+button,select{font:inherit;font-size:.9rem;padding:6px 12px;border-radius:6px;border:1px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+option{color:#000;background:#fff}
+button:focus-visible,select:focus-visible,.card:focus-visible{outline:3px solid var(--gold)}
+#info{min-height:1.5em;margin:0 0 10px;font-size:.9rem}
+#board{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;user-select:none;-webkit-user-select:none}
+.col{position:relative;min-width:0;border:1px dashed #fff5;border-radius:5px;align-self:start}
+.card{position:absolute;left:-1px;right:-1px;border-radius:5px;background:var(--card);color:var(--black);border:1px solid #0005;padding:1px 2px;line-height:1.1;white-space:nowrap;overflow:hidden;letter-spacing:-.04em}
+.card.red{color:var(--red)}
+.card.down{background:repeating-linear-gradient(45deg,var(--back) 0 4px,#0003 4px 8px),var(--back);border-color:#fff7}
+.card.ok{cursor:grab;touch-action:none}
+.card.sel{box-shadow:0 0 0 3px var(--gold);z-index:2}
+.card.drag{z-index:9;box-shadow:0 8px 16px #0007}
+.pip{display:block;text-align:center;font-size:2em;margin-top:.1em}
+</style>
+</head>
+<body>
+<main>
+<h1>Spider Solitaire</h1>
+<div class="bar">
+<select id="level" aria-label="Difficulty"><option value="1">1 suit (easy)</option><option value="2">2 suits (medium)</option><option value="4">4 suits (hard)</option></select>
+<button id="new">New game</button>
+<button id="undo">Undo</button>
+<button id="deal">Deal</button>
+</div>
+<p id="info" aria-live="polite"></p>
+<div id="board"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const NAMES=['','A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+const SUITS=['♠','♥','♣','♦'].map(s=>s+'\uFE0E');
+let g,history,sel=null,drag=null,note='';
+
+function start(){
+  const n=+$('level').value, deck=[];
+  for(let d=0;d<8;d++)for(let r=1;r<=13;r++)deck.push({r,s:d%n,up:false});
+  for(let i=deck.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}
+  g={cols:[...Array(10)].map((_,i)=>deck.splice(0,i<4?6:5)),stock:deck,done:0,moves:0};
+  g.cols.forEach(c=>c[c.length-1].up=true);
+  history=[];sel=null;note='';render();
+}
+const canPick=(c,i)=>c.slice(i).every((k,n,a)=>k.up&&(!n||(a[n-1].s===k.s&&a[n-1].r===k.r+1)));
+const canDrop=(c,k)=>!c.length||c[c.length-1].r===k.r+1;
+const save=()=>history.push(JSON.stringify(g));
+
+function tidy(c){
+  if(c.length>=13){
+    const i=c.length-13;
+    if(c[i].r===13&&canPick(c,i)){c.splice(i);g.done++;note='Run completed!'}
+  }
+  if(c.length)c[c.length-1].up=true;
+}
+function move(a,i,b){
+  const from=g.cols[a],to=g.cols[b];
+  if(a===b||!canDrop(to,from[i]))return false;
+  save();note='';
+  to.push(...from.splice(i));g.moves++;
+  tidy(from);tidy(to);sel=null;return true;
+}
+function autoMove(a,i){
+  const k=g.cols[a][i];
+  const score=c=>!c.length?1:c[c.length-1].s===k.s?3:2;
+  const best=g.cols.map((c,b)=>({c,b})).filter(o=>o.b!==a&&canDrop(o.c,k)).sort((x,y)=>score(y.c)-score(x.c))[0];
+  if(best)move(a,i,best.b);else{sel=null;note='No move available for that card.'}
+}
+function deal(){
+  if(!g.stock.length)return;
+  if(g.cols.some(c=>!c.length)){note='Fill every empty column before dealing.';return render()}
+  save();note='';sel=null;
+  g.cols.forEach(c=>{const k=g.stock.pop();k.up=true;c.push(k);tidy(c)});
+  g.moves++;render();
+}
+
+function render(){
+  const board=$('board');board.innerHTML='';
+  const cols=g.cols.map((_,a)=>{const d=document.createElement('div');d.className='col';d.dataset.c=a;board.appendChild(d);return d});
+  const w=cols[0].clientWidth+2,h=w*1.45,room=Math.max(innerHeight-190,h*4);
+  g.cols.forEach((c,a)=>{
+    const steps=c.map(k=>k.up?Math.max(h*.3,15):h*.13);
+    const total=steps.slice(0,-1).reduce((x,y)=>x+y,0);
+    const scale=Math.min(1,Math.max(.6,(room-h)/(total||1)));
+    let y=0;
+    c.forEach((k,i)=>{
+      const e=document.createElement('div');
+      e.className='card';e.dataset.i=i;
+      e.style.cssText=`top:${y}px;height:${h}px;font-size:${Math.max(10,w*.3)}px`;
+      if(!k.up)e.classList.add('down');
+      else{
+        if(k.s%2)e.classList.add('red');
+        e.innerHTML=NAMES[k.r]+SUITS[k.s]+`<span class="pip">${SUITS[k.s]}</span>`;
+        if(canPick(c,i)){e.classList.add('ok');e.tabIndex=0}
+        if(sel&&sel.a===a&&i>=sel.i)e.classList.add('sel');
+      }
+      cols[a].appendChild(e);
+      y+=steps[i]*scale;
+    });
+    cols[a].style.height=(c.length?y-steps[c.length-1]*scale+h:h)+'px';
+  });
+  $('info').textContent=g.done===8?`You won in ${g.moves} moves! 🎉`:`Runs: ${g.done}/8. Moves: ${g.moves}. Deals left: ${g.stock.length/10}. ${note}`;
+  $('undo').disabled=!history.length;
+  $('deal').disabled=!g.stock.length;
+}
+
+function tap(a,i){
+  if(sel){
+    if(sel.a===a&&i!==null&&i>=sel.i){autoMove(sel.a,sel.i);return}
+    if(move(sel.a,sel.i,a))return;
+  }
+  sel=i!==null&&canPick(g.cols[a],i)?{a,i}:null;
+}
+$('board').addEventListener('pointerdown',e=>{
+  const col=e.target.closest('.col');if(!col||e.button>0)return;
+  const card=e.target.closest('.card'),a=+col.dataset.c,i=card?+card.dataset.i:null;
+  drag={a,i,x:e.clientX,y:e.clientY,moved:false,
+    els:card&&card.classList.contains('ok')?[...col.children].slice(i):[]};
+});
+addEventListener('pointermove',e=>{
+  if(!drag||!drag.els.length)return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!drag.moved&&Math.hypot(dx,dy)<7)return;
+  drag.moved=true;
+  drag.els.forEach(el=>{el.classList.add('drag');el.style.transform=`translate(${dx}px,${dy}px)`});
+});
+addEventListener('pointerup',e=>{
+  if(!drag)return;
+  const d=drag;drag=null;
+  if(d.moved){
+    const b=[...$('board').children].findIndex(c=>{const r=c.getBoundingClientRect();return e.clientX>=r.left-2&&e.clientX<=r.right+2});
+    sel=null;
+    if(b>=0)move(d.a,d.i,b);
+  }else if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<7)tap(d.a,d.i);
+  render();
+});
+addEventListener('pointercancel',()=>{drag=null;render()});
+$('board').addEventListener('keydown',e=>{
+  if(e.key!=='Enter'||!e.target.dataset.i)return;
+  tap(+e.target.parentNode.dataset.c,+e.target.dataset.i);render();
+});
+$('new').onclick=$('level').onchange=start;
+$('deal').onclick=deal;
+$('undo').onclick=()=>{if(history.length){g=JSON.parse(history.pop());sel=null;note='';render()}};
+addEventListener('resize',render);
+start();
+</script>
+</body>
+</html>
